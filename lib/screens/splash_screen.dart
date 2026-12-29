@@ -53,6 +53,7 @@ class _SplashScreenState extends State<SplashScreen>
     _fadeCtrl.forward();
     _scaleCtrl.forward();
     await Future.delayed(const Duration(milliseconds: 900));
+    if (!mounted) return;
     _logoCtrl.forward();
     await Future.delayed(const Duration(milliseconds: 2800));
     if (mounted) {

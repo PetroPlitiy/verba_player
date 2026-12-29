@@ -48,6 +48,18 @@ class SettingsScreen extends StatelessWidget {
               ),
               const _Div(),
               _VolumeTile(p: p),
+              const _Div(),
+              _TapTile(
+                icon: '☾', label: 'Таймер сну',
+                sub: p.sleepRemaining == null ? 'Вимкнено' : '${(p.sleepRemaining!.inSeconds / 60).ceil()} хв залишилось',
+                onTap: () => showModalBottomSheet<void>(context: context, builder: (ctx) => SafeArea(
+                  child: ListView(shrinkWrap: true, children: [
+                    for (final minutes in [15, 30, 45, 60, 90])
+                      ListTile(title: Text('$minutes хвилин'), onTap: () { p.setSleepTimer(Duration(minutes: minutes)); Navigator.pop(ctx); }),
+                    ListTile(title: const Text('Вимкнути'), onTap: () { p.setSleepTimer(null); Navigator.pop(ctx); }),
+                  ]),
+                )),
+              ),
             ]),
 
             const SizedBox(height: 16),
@@ -119,7 +131,12 @@ class SettingsScreen extends StatelessWidget {
               ),
               const _Div(),
               // Смуги еквалайзера
-              if (p.eqEnabled) _EqBands(p: p),
+              if (p.eqEnabled && p.eqReady) _EqBands(p: p),
+              if (p.eqEnabled && !p.eqReady) const Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Відкрийте аудіотрек, щоб активувати смуги еквалайзера.',
+                  style: TextStyle(color: AppColors.textSecondary)),
+              ),
             ]),
 
             const SizedBox(height: 16),
@@ -130,11 +147,11 @@ class SettingsScreen extends StatelessWidget {
               const _Div(),
               _InfoTile(icon: '📱', label: 'Назва',     value: 'Verba Player'),
               const _Div(),
-              _InfoTile(icon: '🔖', label: 'Версія',    value: '1.0.0'),
+              _InfoTile(icon: '🔖', label: 'Версія',    value: '2.0.0 Tablet'),
               const _Div(),
               _InfoTile(icon: '🏢', label: 'Розробник', value: 'Verba Studio'),
               const _Div(),
-              _InfoTile(icon: '📅', label: 'Рік',       value: '2025'),
+              _InfoTile(icon: '📅', label: 'Рік',       value: '2026'),
               const _Div(),
               _InfoTile(icon: '⚙️', label: 'Платформа', value: 'Flutter / Android'),
               const _Div(),
@@ -143,9 +160,9 @@ class SettingsScreen extends StatelessWidget {
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                 child: Text(
-                  '© 2025 Verba Studio. Всі права захищені.\n'
+                  '© 2026 Verba Studio. Всі права захищені.\n'
                   'Verba Player — безкоштовний музичний плеєр\n'
-                  'з преміальним золотим дизайном для Android.',
+                  'з преміальним золотим дизайном для планшета.',
                   style: TextStyle(color: AppColors.textSecondary, fontSize: 11, height: 1.7),
                   textAlign: TextAlign.center,
                 ),
@@ -182,7 +199,7 @@ class SettingsScreen extends StatelessWidget {
           Text('Золотий музичний плеєр',
             style: TextStyle(color: AppColors.gold, fontSize: 12)),
           SizedBox(height: 2),
-          Text('Версія 1.0.0',
+          Text('Версія 2.0.0 Tablet',
             style: TextStyle(color: AppColors.textSecondary, fontSize: 11)),
         ])),
       ]),
@@ -198,8 +215,12 @@ class _EqBands extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<AndroidEqualizerParameters>(
-      future: p.equalizer.parameters,
+      future: p.equalizerParameters,
       builder: (ctx, snap) {
+        if (snap.hasError) return const Padding(
+          padding: EdgeInsets.all(16), child: Text('Еквалайзер недоступний.',
+            style: TextStyle(color: AppColors.textSecondary)),
+        );
         if (!snap.hasData) {
           return const Padding(
             padding: EdgeInsets.all(16),
@@ -236,7 +257,7 @@ class _EqBands extends StatelessWidget {
                   final i = e.key;
                   final band = e.value;
                   final freqLabel = _freqLabel(band.centerFrequency.toInt());
-                  return StreamBuilder<double>(
+                  return Expanded(child: StreamBuilder<double>(
                     stream: band.gainStream,
                     builder: (_, gainSnap) {
                       final gain = gainSnap.data ?? 0.0;
@@ -248,7 +269,7 @@ class _EqBands extends StatelessWidget {
                         onChanged: (v) => p.setBandGain(i, v),
                       );
                     },
-                  );
+                  ));
                 }).toList(),
               ),
             ),

@@ -22,6 +22,7 @@ class _LeafSystemState extends State<LeafSystem> with SingleTickerProviderStateM
   double _time = 0;
   DateTime _lastTick = DateTime.now();
   final _rng = Random();
+  Size _size = Size.zero;
 
   @override
   void initState() {
@@ -30,25 +31,17 @@ class _LeafSystemState extends State<LeafSystem> with SingleTickerProviderStateM
       ..addListener(_tick)
       ..repeat();
 
-    // Pre-populate some leaves at random positions
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final size = MediaQuery.of(context).size;
-      for (int i = 0; i < widget.maxLeaves ~/ 2; i++) {
-        final leaf = LeafParticle.random(size.width);
-        leaf.y = _rng.nextDouble() * size.height; // Start anywhere on screen
-        _leaves.add(leaf);
-      }
-    });
   }
 
   void _tick() {
     if (!mounted) return;
     final now = DateTime.now();
-    final dt = now.difference(_lastTick).inMicroseconds / 1e6;
+    final dt = (now.difference(_lastTick).inMicroseconds / 1e6).clamp(0.0, 0.05);
     _lastTick = now;
     _time += dt;
 
-    final size = MediaQuery.of(context).size;
+    final size = _size;
+    if (size.isEmpty || (!widget.isActive && _leaves.isEmpty)) return;
 
     // Spawn new leaves
     if (_leaves.where((l) => l.isActive).length < widget.maxLeaves && widget.isActive) {
@@ -65,7 +58,7 @@ class _LeafSystemState extends State<LeafSystem> with SingleTickerProviderStateM
     }
 
     // Remove dead leaves (keep pool small)
-    _leaves.removeWhere((l) => !l.isActive && _leaves.length > widget.maxLeaves);
+    _leaves.removeWhere((l) => !l.isActive);
 
     setState(() {});
   }
@@ -78,12 +71,15 @@ class _LeafSystemState extends State<LeafSystem> with SingleTickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
-    return IgnorePointer(
+    return LayoutBuilder(builder: (_, box) {
+      _size = Size(box.maxWidth, box.maxHeight);
+      return IgnorePointer(
       child: CustomPaint(
         painter: _LeafPainter(leaves: _leaves.where((l) => l.isActive).toList()),
-        size: Size.infinite,
+        size: _size,
       ),
     );
+    });
   }
 }
 

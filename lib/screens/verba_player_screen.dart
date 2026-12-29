@@ -8,7 +8,8 @@ import '../models/music_mood.dart';
 import '../models/mood_theme.dart';
 
 class VerbaPlayerScreen extends StatefulWidget {
-  const VerbaPlayerScreen({super.key});
+  final VoidCallback? onOpenLibrary;
+  const VerbaPlayerScreen({super.key, this.onOpenLibrary});
   @override
   State<VerbaPlayerScreen> createState() => _VerbaPlayerScreenState();
 }
@@ -21,9 +22,6 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
   late Animation<double> _pulseAnim;
   MusicMood _mood = MusicMood.classical;
 
-  // Arc constants для painter
-  static const double _arcStartAngle = pi + pi * 0.08;
-  static const double _arcSweep     = pi - pi * 0.16;
 
   @override
   void initState() {
@@ -52,6 +50,7 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
       builder: (_) => Container(
         margin: const EdgeInsets.all(16),
         decoration: BoxDecoration(
@@ -79,32 +78,35 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
   String _fmt(Duration d) =>
       '${d.inMinutes.toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
 
-  // ── Обчислення прогресу по дотику до дуги ─────────────────────────
-  void _seekByArcTouch(Offset localPos, Size arcSize, PlayerProvider p) {
-    final cx = arcSize.width / 2;
-    final cy = arcSize.height + 8.0; // virtual centre нижче віджету
-    final dx = localPos.dx - cx;
-    final dy = localPos.dy - cy;
-    var angle = atan2(dy, dx);
-
-    // Приводимо кут у діапазон відносно startAngle
-    var rel = angle - _arcStartAngle;
-    while (rel < 0) rel += 2 * pi;
-    while (rel > 2 * pi) rel -= 2 * pi;
-
-    // Ігноруємо дотик за межами дуги
-    if (rel > _arcSweep + 0.35) return;
-    p.seek((rel / _arcSweep).clamp(0.0, 1.0));
+  void _showSleepTimer(PlayerProvider p) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(child: ListView(shrinkWrap: true, children: [
+        const ListTile(leading: Icon(Icons.bedtime_outlined, color: AppColors.gold),
+          title: Text('Таймер сну', style: TextStyle(fontSize: 20)),
+          subtitle: Text('Автоматична пауза після вибраного часу')),
+        for (final minutes in [15, 30, 45, 60, 90])
+          ListTile(title: Text('$minutes хвилин'),
+            onTap: () { p.setSleepTimer(Duration(minutes: minutes)); Navigator.pop(ctx); }),
+        if (p.sleepRemaining != null)
+          ListTile(leading: const Icon(Icons.cancel_outlined), title: const Text('Вимкнути таймер'),
+            onTap: () { p.setSleepTimer(null); Navigator.pop(ctx); }),
+      ])),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = MoodTheme.of(_mood);
-    final size = MediaQuery.of(context).size;
     return Consumer<PlayerProvider>(builder: (_, p, __) {
       return Scaffold(
         backgroundColor: AppColors.bg,
-        body: Stack(children: [
+        body: LayoutBuilder(builder: (context, box) {
+          final size = Size(box.maxWidth, box.maxHeight);
+          final compact = size.height < 670;
+          final playSize = compact ? 176.0 : 230.0;
+          final verticalGap = max(10.0, (size.height - (compact ? 520.0 : 590.0)) / 2);
+          return Stack(clipBehavior: Clip.hardEdge, children: [
 
           // ── Фон: зображення дерева ──────────────────────────
           Positioned.fill(child: ColorFiltered(
@@ -137,7 +139,7 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
           ),
 
           // ── Листя ──────────────────────────────────────────
-          LeafSystem(isActive: p.isPlaying, maxLeaves: 20),
+          Positioned.fill(child: LeafSystem(isActive: p.isPlaying, maxLeaves: 20)),
 
           // ── Градієнт overlay ────────────────────────────────
           Positioned.fill(child: const DecoratedBox(
@@ -157,38 +159,54 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
             ),
           )),
 
-          // ── UI ──────────────────────────────────────────────
-          SafeArea(child: Column(children: [
-            _buildHeader(),
-            const SizedBox(height: 8),
-            _buildTrackCard(p, theme),
-            const Spacer(),
-            _buildPlayZone(p, theme),
-            const Spacer(),
-            _buildArcProgress(p, theme),
-            const SizedBox(height: 12),
-            _buildBottomPanel(p, theme),
-            const SizedBox(height: 6),
-            _buildMoodBar(),
-            const SizedBox(height: 8),
-          ])),
-        ]),
+          // The controls remain accessible in short landscape windows and
+          // stay centered rather than stretching across a large tablet.
+          SafeArea(child: Center(child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                _buildHeader(p),
+                const SizedBox(height: 8),
+                _buildTrackCard(p, theme),
+                SizedBox(height: verticalGap),
+                SizedBox.square(dimension: playSize,
+                  child: FittedBox(child: _buildPlayZone(p, theme))),
+                SizedBox(height: verticalGap),
+                _buildArcProgress(p, theme),
+                const SizedBox(height: 12),
+                _buildBottomPanel(p, theme),
+                const SizedBox(height: 12),
+                _buildMoodBar(),
+                const SizedBox(height: 8),
+              ]),
+            ),
+          ))),
+        ]);
+        }),
       );
     });
   }
 
   // ── Заголовок ──────────────────────────────────────────────────────
-  Widget _buildHeader() {
+  Widget _buildHeader(PlayerProvider p) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
       child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        const Icon(Icons.keyboard_arrow_down, color: AppColors.textSecondary, size: 26),
-        const Column(children: [
+        IconButton(tooltip: 'Бібліотека', onPressed: widget.onOpenLibrary,
+          icon: const Icon(Icons.library_music_outlined, color: AppColors.gold, size: 22)),
+        const Flexible(child: Column(children: [
           Text('VERBA STUDIO',
             style: TextStyle(color: AppColors.gold, fontSize: 13, fontWeight: FontWeight.w800, letterSpacing: 3)),
-          Text('МУЗИЧНИЙ ПЛЕЄР',
+          Text('TABLET EDITION',
             style: TextStyle(color: AppColors.textSecondary, fontSize: 9, letterSpacing: 3)),
-        ]),
+        ])),
+        IconButton(
+          tooltip: 'Таймер сну',
+          icon: Icon(p.sleepRemaining != null ? Icons.bedtime : Icons.bedtime_outlined,
+            color: p.sleepRemaining != null ? AppColors.goldBright : AppColors.textSecondary),
+          onPressed: () => _showSleepTimer(p),
+        ),
         GestureDetector(
           onTap: () => _showPlayerMenu(context),
           child: Container(
@@ -213,9 +231,12 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
             borderRadius: BorderRadius.circular(16),
             border: Border.all(color: AppColors.goldBorder, width: 0.8),
           ),
-          child: const Text('ОБЕРІТЬ ТРЕК У БІБЛІОТЕЦІ',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: AppColors.textSecondary, fontSize: 11, letterSpacing: 3)),
+          child: TextButton.icon(
+            onPressed: widget.onOpenLibrary,
+            icon: const Icon(Icons.library_music_outlined, color: AppColors.gold),
+            label: const Text('Оберіть трек у бібліотеці', textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.textPrimary, fontSize: 15)),
+          ),
         ),
       );
     }
@@ -237,7 +258,7 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
               fontWeight: FontWeight.w700, letterSpacing: 2,
               shadows: [Shadow(color: Colors.black54, blurRadius: 8)])),
           const SizedBox(height: 4),
-          Text(track.displayArtist.toUpperCase(),
+          Text(track.displayArtist.toUpperCase(), maxLines: 1, overflow: TextOverflow.ellipsis,
             style: TextStyle(color: theme.glowColor, fontSize: 10, letterSpacing: 4)),
         ]),
       ),
@@ -264,7 +285,7 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
               _ring(150, theme.glowColor, 0.2, 0.6, 0),
               // Кнопка Play
               GestureDetector(
-                onTap: p.currentTrack != null ? p.togglePlay : null,
+                onTap: p.isLoading ? null : p.currentTrack != null ? p.togglePlay : widget.onOpenLibrary,
                 child: Container(
                   width: 112, height: 112,
                   decoration: BoxDecoration(
@@ -277,10 +298,10 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
                     border: Border.all(color: theme.leafColorBright.withOpacity(0.7), width: 1.5),
                     boxShadow: [BoxShadow(color: theme.glowColor.withOpacity(glow * 1.3), blurRadius: 35, spreadRadius: 5)],
                   ),
-                  child: Center(child: Text(
-                    p.isPlaying ? '⏸' : '▶',
-                    style: const TextStyle(fontSize: 40, color: AppColors.textPrimary),
-                  )),
+                  child: Center(child: p.isLoading
+                    ? const SizedBox.square(dimension: 30, child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.goldBright))
+                    : Icon(p.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      size: 49, color: AppColors.textPrimary)),
                 ),
               ),
               // Попередній трек
@@ -310,41 +331,39 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
     );
   }
 
-  // ── Дуговий прогрес-бар ────────────────────────────────────────────
-  // Drag по горизонталі → позиція треку (ліво=0%, право=100%)
+  // The curved progress ornament and the slider use the same normalized
+  // horizontal coordinate. The entire curve stays inside its own bounds.
   Widget _buildArcProgress(PlayerProvider p, MoodTheme theme) {
+    final canSeek = p.currentTrack != null && p.duration > Duration.zero && !p.isLoading;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24),
       child: Column(children: [
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Text(_fmt(p.position),
-            style: const TextStyle(color: AppColors.textSecondary, fontSize: 12, letterSpacing: 1)),
-          Text(_fmt(p.duration),
-            style: const TextStyle(color: AppColors.textSecondary, fontSize: 12, letterSpacing: 1)),
+          Text(_fmt(p.position), style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
+          if (p.sleepRemaining != null) Text('☾ ${(p.sleepRemaining!.inSeconds / 60).ceil()} хв',
+            style: TextStyle(color: theme.glowColor, fontSize: 12)),
+          Text(_fmt(p.duration), style: const TextStyle(color: AppColors.textSecondary, fontSize: 13)),
         ]),
-        const SizedBox(height: 4),
-        LayoutBuilder(builder: (_, constraints) {
-          final w = constraints.maxWidth;
-          void seek(double dx) => p.seek((dx / w).clamp(0.0, 1.0));
-          return GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTapDown:   (d) => seek(d.localPosition.dx),
-            onPanStart:  (d) => seek(d.localPosition.dx),
-            onPanUpdate: (d) => seek(d.localPosition.dx),
-            child: SizedBox(
-              height: 64,
+        Semantics(
+          slider: true, label: 'Позиція відтворення',
+          value: '${(p.progress * 100).round()}%',
+          onIncrease: canSeek ? () => p.seek(p.progress + .05) : null,
+          onDecrease: canSeek ? () => p.seek(p.progress - .05) : null,
+          child: LayoutBuilder(builder: (_, constraints) {
+            final w = constraints.maxWidth;
+            void seek(double dx) { if (canSeek && w > 24) p.seek(((dx - 12) / (w - 24)).clamp(0.0, 1.0)); }
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapDown: (d) => seek(d.localPosition.dx),
+              onHorizontalDragStart: (d) => seek(d.localPosition.dx),
+              onHorizontalDragUpdate: (d) => seek(d.localPosition.dx),
               child: CustomPaint(
-                painter: _ArcPainter(
-                  progress: p.progress.clamp(0.0, 1.0),
-                  color: theme.glowColor,
-                  startAngle: _arcStartAngle,
-                  sweep: _arcSweep,
-                ),
+                painter: _ArcPainter(progress: p.progress, color: theme.glowColor),
                 size: Size(w, 64),
               ),
-            ),
-          );
-        }),
+            );
+          }),
+        ),
       ]),
     );
   }
@@ -430,7 +449,7 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
   // ── Смуга настроїв ─────────────────────────────────────────────────
   Widget _buildMoodBar() {
     return SizedBox(
-      height: 30,
+      height: 38,
       child: ListView(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -457,7 +476,7 @@ class _VerbaPlayerScreenState extends State<VerbaPlayerScreen>
                 Text(mood.labelUa.toUpperCase(),
                   style: TextStyle(
                     color: active ? t.glowColor : AppColors.textSecondary,
-                    fontSize: 8, fontWeight: active ? FontWeight.w700 : FontWeight.normal,
+                    fontSize: 11, fontWeight: active ? FontWeight.w700 : FontWeight.normal,
                     letterSpacing: 0.8,
                   )),
               ]),
@@ -522,59 +541,38 @@ class _VolumeSheet extends StatelessWidget {
 
 // ── Arc Painter ────────────────────────────────────────────────────
 class _ArcPainter extends CustomPainter {
+  const _ArcPainter({required this.progress, required this.color});
   final double progress;
   final Color color;
-  final double startAngle;
-  final double sweep;
-
-  _ArcPainter({required this.progress, required this.color, required this.startAngle, required this.sweep});
 
   @override
   void paint(Canvas canvas, Size size) {
-    final cx = size.width / 2;
-    final cy = size.height + 8;
-    final r = size.width / 2 - 6;
-    final rect = Rect.fromCircle(center: Offset(cx, cy), radius: r);
-
-    // Фонова дуга
-    canvas.drawArc(rect, startAngle, sweep, false,
-      Paint()
-        ..color = Colors.white.withOpacity(0.14)
-        ..strokeWidth = 3
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round);
-
-    if (progress > 0.005) {
-      // Свічення
-      canvas.drawArc(rect, startAngle, sweep * progress, false,
-        Paint()
-          ..color = color.withOpacity(0.35)
-          ..strokeWidth = 10
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6));
-      // Активна дуга
-      canvas.drawArc(rect, startAngle, sweep * progress, false,
-        Paint()
-          ..color = color
-          ..strokeWidth = 3
-          ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round);
-
-      // Повзунок
-      final a = startAngle + sweep * progress;
-      final tx = cx + r * cos(a);
-      final ty = cy + r * sin(a);
-      canvas.drawCircle(Offset(tx, ty), 8,
-        Paint()..color = color);
-      canvas.drawCircle(Offset(tx, ty), 12,
-        Paint()..color = color.withOpacity(0.3)
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5));
+    if (size.width <= 24) return;
+    Offset point(double t) => Offset(12 + (size.width - 24) * t,
+      size.height - 13 - (size.height - 25) * sin(pi * t));
+    Path pathTo(double end) {
+      final path = Path()..moveTo(point(0).dx, point(0).dy);
+      final count = max(1, (80 * end).ceil());
+      for (var i = 1; i <= count; i++) {
+        final p = point(end * i / count); path.lineTo(p.dx, p.dy);
+      }
+      return path;
     }
+    Paint line(Color c, double width) => Paint()
+      ..color = c ..strokeWidth = width ..style = PaintingStyle.stroke ..strokeCap = StrokeCap.round;
+    canvas.drawPath(pathTo(1), line(Colors.white24, 2));
+    final value = progress.clamp(0.0, 1.0);
+    if (value > 0) {
+      canvas.drawPath(pathTo(value), line(color.withOpacity(.30), 9)..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6));
+      canvas.drawPath(pathTo(value), line(color, 3));
+    }
+    final thumb = point(value);
+    canvas.drawCircle(thumb, 10, Paint()..color = color.withOpacity(.24));
+    canvas.drawCircle(thumb, 5, Paint()..color = color);
   }
 
   @override
-  bool shouldRepaint(_ArcPainter o) => o.progress != progress || o.color != color;
+  bool shouldRepaint(_ArcPainter old) => old.progress != progress || old.color != color;
 }
 
 // ── Side button ───────────────────────────────────────────────────
@@ -619,9 +617,9 @@ class _CtrlBtn extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(icon, style: TextStyle(fontSize: 20, color: active ? color : AppColors.textSecondary)),
+        Text(icon, style: TextStyle(fontSize: 23, color: active ? color : AppColors.textSecondary)),
         const SizedBox(height: 3),
-        Text(label, style: TextStyle(fontSize: 7, letterSpacing: 0.5,
+        Text(label, style: TextStyle(fontSize: 10, letterSpacing: 0.1,
           color: active ? color.withOpacity(0.8) : AppColors.textSecondary.withOpacity(0.5))),
       ]),
     );
